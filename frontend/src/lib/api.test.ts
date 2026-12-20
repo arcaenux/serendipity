@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   __apiInternals,
+  apiUrl,
   checkOpenAlex,
   getStatus,
   investigateClassic,
@@ -57,6 +58,7 @@ function abortError(): Error {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("api request helpers", () => {
@@ -310,5 +312,18 @@ describe("streamInvestigation SSE parsing", () => {
     await expect(streamInvestigation("Question?", 8, () => {})).rejects.toMatchObject({
       name: "AbortError",
     });
+  });
+
+  it("uses VITE_API_BASE_URL when configured and strips trailing slashes", async () => {
+    expect(apiUrl("/api/status")).toBe("/api/status");
+
+    vi.stubEnv("VITE_API_BASE_URL", "https://backend.example.com/");
+    expect(apiUrl("/api/status")).toBe("https://backend.example.com/api/status");
+    expect(apiUrl("investigate/stream")).toBe("https://backend.example.com/investigate/stream");
+
+    const fetchMock = vi.fn().mockResolvedValue(streamResponse(['data: {"type":"completed"}\n\n']));
+    vi.stubGlobal("fetch", fetchMock);
+    await streamInvestigation("Question?", 8, () => {});
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://backend.example.com/investigate/stream");
   });
 });

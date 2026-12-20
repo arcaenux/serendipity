@@ -16,6 +16,17 @@ export class ApiError extends Error {
   }
 }
 
+function getApiBaseUrl(): string {
+  const raw = import.meta.env.VITE_API_BASE_URL;
+  return typeof raw === "string" ? raw.trim().replace(/\/+$/, "") : "";
+}
+
+export function apiUrl(path: string): string {
+  const base = getApiBaseUrl();
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return base ? `${base}${normalizedPath}` : normalizedPath;
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -54,7 +65,7 @@ async function parseError(response: Response, fallback: string): Promise<string>
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(apiUrl(path), options);
   } catch (error) {
     if (isAbortError(error)) throw error;
     throw new ApiError(
@@ -119,7 +130,7 @@ export async function streamInvestigation(
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetch("/investigate/stream", {
+    response = await fetch(apiUrl("/investigate/stream"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
