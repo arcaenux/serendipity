@@ -76,3 +76,56 @@ async def test_openrouter_failure_preserves_research_and_reports_stage(monkeypat
     assert discovery_event["discoveries"]["status"] == "error"
     assert result["research"] == [work]
     assert "still available" in discovery_event["discoveries"]["message"]
+
+
+def test_cors_allows_deployed_frontend_and_local_dev():
+    for origin in (
+        "https://frontend-beta-seven-d8mahnzmd2.vercel.app",
+        "http://localhost:5173",
+    ):
+        response = client.get("/api/status", headers={"Origin": origin})
+        assert response.status_code == 200
+        assert response.headers.get("access-control-allow-origin") == origin
+
+
+def test_cors_preflight_for_streaming_endpoint():
+    origin = "https://frontend-beta-seven-d8mahnzmd2.vercel.app"
+    response = client.options(
+        "/investigate/stream",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, Accept",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == origin
+    assert "POST" in response.headers.get("access-control-allow-methods", "")
+
+
+def test_cors_rejects_unapproved_origin():
+    evil_origin = "https://evil.example.com"
+    get_resp = client.get("/api/status", headers={"Origin": evil_origin})
+    assert get_resp.status_code == 200
+    assert "access-control-allow-origin" not in get_resp.headers
+
+    preflight_resp = client.options(
+        "/investigate/stream",
+        headers={
+            "Origin": evil_origin,
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert preflight_resp.status_code == 400
+    assert "access-control-allow-origin" not in preflight_resp.headers
+
+
+def test_cors_headers_present_on_error_responses():
+    origin = "https://frontend-beta-seven-d8mahnzmd2.vercel.app"
+    response = client.post(
+        "/investigate/stream",
+        headers={"Origin": origin},
+        json={"question": "hi", "limit": 3},
+    )
+    assert response.status_code == 422
+    assert response.headers.get("access-control-allow-origin") == origin

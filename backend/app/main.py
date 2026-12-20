@@ -34,19 +34,6 @@ app = FastAPI(
     version=VERSION,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
-    allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Accept"],
-)
-
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
@@ -73,6 +60,21 @@ async def security_headers(request: Request, call_next):
         )
 
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://frontend-beta-seven-d8mahnzmd2.vercel.app",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
 
 
 class InvestigationRequest(BaseModel):
