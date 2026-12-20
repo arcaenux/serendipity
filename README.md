@@ -15,8 +15,6 @@
   <a href="https://serendipity-6bma.vercel.app/health">Backend Health</a>
   &nbsp;·&nbsp;
   <a href="https://serendipity-6bma.vercel.app/api/status">API Status</a>
-  &nbsp;·&nbsp;
-  <a href="https://dev.to/challenges/sentry-2026-12-02">DEV.to Sentry Challenge</a>
 </p>
 
 <p align="center">
@@ -268,9 +266,3 @@ Serendipity is deployed as two separate Vercel projects from the same repository
 - Add route-level lazy loading in React to reduce initial JS bundle size.
 - Support configurable Sentry trace sample rates via environment variables.
 - Add end-to-end Playwright coverage for live SSE streaming and error recovery flows.
-
----
-
-## Challenge
-
-Built for the **[DEV.to Sentry Challenge](https://dev.to/challenges/sentry-2026-12-02)**, demonstrating end-to-end observability across a decoupled React + FastAPI SSE architecture—linking HTTP request handling, OpenAlex literature retrieval, and multi-stage OpenRouter AI calls inside unified Sentry traces.
