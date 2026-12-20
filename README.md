@@ -42,8 +42,23 @@ The interface is structured as a multi-view research intelligence workbench:
 | **`03 Corpus`** | Sortable/inspectable tabular view of retrieved OpenAlex works with authors, publication year, citation counts, and DOI/source links. |
 | **`04 Ontology`** | Conservative evidence map displaying explicit title/DOI links between hypotheses and retrieved works—never inferred from keyword overlap. |
 
-> [!NOTE]
-> **Screenshot Status:** Live browser and Sentry dashboard screenshots could not be captured automatically in the build environment because Chrome DevTools remote debugging (`DevToolsActivePort`) and an authenticated Sentry session were not attached. Add captured PNGs to `docs/images/` (for example `application-home.png`, `discovery-results.png`, `production-trace-overview.png`, and `discovery-generation-span.png`) and embed them here.
+### `/0.1 Briefing` — Research Query Terminal
+<p align="center">
+  <img src="docs/images/application-home.png" alt="Serendipity Briefing and Query Input interface" width="100%" />
+</p>
+<p align="center"><em>Main research briefing workspace with OpenAlex connection status, query composer, example prompts, and corpus limit selector.</em></p>
+
+### `01 Pipeline` — Connected Multi-Agent Canvas
+<p align="center">
+  <img src="docs/images/pipeline-canvas.png" alt="Serendipity interactive agent pipeline canvas" width="100%" />
+</p>
+<p align="center"><em>Completed investigation pipeline showing retrieved OpenAlex works (<code>DOC_01</code>–<code>DOC_04</code>), synthesis leads (<code>HYP_01</code>–<code>HYP_03</code>), and missing-abstract caveats.</em></p>
+
+### `02 Dossier` — Intelligence Brief & Primary Corpus
+<p align="center">
+  <img src="docs/images/intelligence-dossier.png" alt="Serendipity split-pane intelligence dossier view" width="100%" />
+</p>
+<p align="center"><em>Split-pane intelligence dossier pairing synthesized hypotheses and critic confidence verdicts (left) with primary OpenAlex records and DOI links (right).</em></p>
 
 ---
 
