@@ -1,3 +1,4 @@
+
 import json
 from pathlib import Path
 
@@ -19,6 +20,11 @@ VERSION = "0.3.0"
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 FRONTEND_DIST = FRONTEND_DIR / "dist"
 
+
+# ---------------------------------------------------------
+# Sentry configuration
+# ---------------------------------------------------------
+
 if settings.sentry_dsn:
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
@@ -29,12 +35,20 @@ if settings.sentry_dsn:
     )
 
 
+# ---------------------------------------------------------
+# Application
+# ---------------------------------------------------------
+
 app = FastAPI(
     title="Serendipity",
     description="An engine for unexpected discovery.",
     version=VERSION,
 )
 
+
+# ---------------------------------------------------------
+# Security headers middleware
+# ---------------------------------------------------------
 
 class SecurityHeadersMiddleware:
     def __init__(self, asgi_app):
@@ -50,9 +64,11 @@ class SecurityHeadersMiddleware:
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
+
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
                 headers["X-Frame-Options"] = "DENY"
+
                 if not (
                     path.startswith("/docs")
                     or path.startswith("/redoc")
@@ -68,6 +84,7 @@ class SecurityHeadersMiddleware:
                         "base-uri 'none'; "
                         "form-action 'self'"
                     )
+
             await send(message)
 
         await self.asgi_app(scope, receive, send_with_headers)
@@ -75,6 +92,10 @@ class SecurityHeadersMiddleware:
 
 app.add_middleware(SecurityHeadersMiddleware)
 
+
+# ---------------------------------------------------------
+# CORS configuration
+# ---------------------------------------------------------
 
 app.add_middleware(
     CORSMiddleware,
@@ -91,10 +112,18 @@ app.add_middleware(
 )
 
 
+# ---------------------------------------------------------
+# Request validation
+# ---------------------------------------------------------
+
 class InvestigationRequest(BaseModel):
     question: str = Field(min_length=5, max_length=500)
     limit: int = Field(default=8, ge=3, le=12)
 
+
+# ---------------------------------------------------------
+# API routes
+# ---------------------------------------------------------
 
 @app.get("/api")
 async def api_root():
@@ -150,8 +179,10 @@ async def source_check():
     try:
         result = await check_openalex()
         return {"service": "OpenAlex", **result}
+
     except Exception as error:
         sentry_sdk.capture_exception(error)
+
         raise HTTPException(
             status_code=503,
             detail="OpenAlex could not be reached from the backend.",
@@ -165,50 +196,98 @@ async def library_search(
 ):
     try:
         results = await search_research(q, limit=limit)
+
     except Exception as error:
         sentry_sdk.capture_exception(error)
+
         raise HTTPException(
             status_code=502,
             detail="The literature service could not complete this search.",
         )
 
-    return {"query": q, "count": len(results), "results": results}
+    return {
+        "query": q,
+        "count": len(results),
+        "results": results,
+    }
 
 
 @app.post("/investigate")
 async def start_investigation(request: InvestigationRequest):
     try:
-        return await investigate(request.question, limit=request.limit)
+        return await investigate(
+            request.question,
+            limit=request.limit,
+        )
+
     except Exception as error:
         sentry_sdk.capture_exception(error)
+
         raise HTTPException(
             status_code=502,
             detail="The research service could not complete your request.",
         )
 
 
+# ---------------------------------------------------------
+# Streaming investigation with complete Sentry span
+# ---------------------------------------------------------
+
 @app.post("/investigate/stream")
 async def stream_investigation(request: InvestigationRequest):
+
     async def event_stream():
-        try:
-            async for event in investigate_events(
-                request.question, limit=request.limit
-            ):
-                payload = json.dumps(event, ensure_ascii=False)
-                yield f"event: {event['type']}\ndata: {payload}\n\n"
-        except Exception as error:
-            sentry_sdk.capture_exception(error)
-            payload = json.dumps(
-                {
-                    "type": "error",
-                    "message": (
-                        "The research service could not complete this "
-                        "investigation. Please try again."
-                    ),
-                },
-                ensure_ascii=False,
-            )
-            yield f"event: error\ndata: {payload}\n\n"
+
+        # Keep this span active throughout the complete stream.
+        with sentry_sdk.start_span(
+            name="Serendipity streaming investigation",
+            attributes={
+                "sentry.op": "serendipity.investigation.stream",
+                "investigation.question_length": len(request.question),
+                "investigation.limit": request.limit,
+            },
+        ) as stream_span:
+
+            try:
+                async for event in investigate_events(
+                    request.question,
+                    limit=request.limit,
+                ):
+                    payload = json.dumps(
+                        event,
+                        ensure_ascii=False,
+                    )
+
+                    yield (
+                        f"event: {event['type']}\n"
+                        f"data: {payload}\n\n"
+                    )
+
+                stream_span.set_attribute(
+                    "investigation.stream.status",
+                    "completed",
+                )
+
+            except Exception as error:
+                stream_span.set_attribute(
+                    "investigation.stream.status",
+                    "error",
+                )
+
+                sentry_sdk.capture_exception(error)
+
+                payload = json.dumps(
+                    {
+                        "type": "error",
+                        "message": (
+                            "The research service could not complete this "
+                            "investigation. Please try again."
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+
+                yield f"event: error\ndata: {payload}\n\n"
 
     return StreamingResponse(
         event_stream(),
@@ -221,38 +300,66 @@ async def stream_investigation(request: InvestigationRequest):
     )
 
 
+# ---------------------------------------------------------
+# Frontend serving and SPA fallback
+# ---------------------------------------------------------
+
 @app.get("/{full_path:path}", include_in_schema=False)
 async def frontend(full_path: str):
-    """Serve the built React application, with SPA fallback for client routes.
-
-    API routes are registered before this catch-all, so only unknown /api/*
-    paths reach here; those are reported as JSON 404s instead of index.html.
     """
+    Serve the built React application, with SPA fallback for client routes.
+
+    API routes are registered before this catch-all, so unknown /api/*
+    paths return JSON 404 responses instead of index.html.
+    """
+
     if full_path == "api" or full_path.startswith("api/"):
-        raise HTTPException(status_code=404, detail="Not Found")
+        raise HTTPException(
+            status_code=404,
+            detail="Not Found",
+        )
 
     dist_root = FRONTEND_DIST.resolve()
+
     if not FRONTEND_DIST.is_dir():
         raise HTTPException(
             status_code=503,
-            detail="Frontend build not found. Run `npm run build` in the frontend directory.",
+            detail=(
+                "Frontend build not found. "
+                "Run `npm run build` in the frontend directory."
+            ),
         )
 
     if full_path:
         candidate = (dist_root / full_path).resolve()
+
         try:
             candidate.relative_to(dist_root)
+
         except ValueError:
-            raise HTTPException(status_code=404, detail="Not Found")
+            raise HTTPException(
+                status_code=404,
+                detail="Not Found",
+            )
+
         if candidate.is_file():
             return FileResponse(candidate)
 
     index_file = FRONTEND_DIST / "index.html"
+
     if not index_file.is_file():
         raise HTTPException(
             status_code=503,
-            detail="Frontend build is incomplete: dist/index.html is missing.",
+            detail=(
+                "Frontend build is incomplete: "
+                "dist/index.html is missing."
+            ),
         )
+
     if "." in Path(full_path).name:
-        raise HTTPException(status_code=404, detail="Not Found")
+        raise HTTPException(
+            status_code=404,
+            detail="Not Found",
+        )
+
     return FileResponse(index_file)
