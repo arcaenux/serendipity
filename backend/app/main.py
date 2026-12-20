@@ -4,10 +4,11 @@ from pathlib import Path
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.datastructures import MutableHeaders
 
 from backend.app.config import settings
 from backend.app.orchestrator import investigate, investigate_events
@@ -35,31 +36,44 @@ app = FastAPI(
 )
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["X-Frame-Options"] = "DENY"
+class SecurityHeadersMiddleware:
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
 
-    path = request.url.path
-    if not (
-        path.startswith("/docs")
-        or path.startswith("/redoc")
-        or path.startswith("/openapi")
-    ):
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "img-src 'self' data:; "
-            "style-src 'self' 'unsafe-inline'; "
-            "font-src 'self'; "
-            "script-src 'self'; "
-            "connect-src 'self'; "
-            "base-uri 'none'; "
-            "form-action 'self'"
-        )
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
 
-    return response
+        path = scope.get("path", "")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["X-Frame-Options"] = "DENY"
+                if not (
+                    path.startswith("/docs")
+                    or path.startswith("/redoc")
+                    or path.startswith("/openapi")
+                ):
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'self'; "
+                        "img-src 'self' data:; "
+                        "style-src 'self' 'unsafe-inline'; "
+                        "font-src 'self'; "
+                        "script-src 'self'; "
+                        "connect-src 'self'; "
+                        "base-uri 'none'; "
+                        "form-action 'self'"
+                    )
+            await send(message)
+
+        await self.asgi_app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 app.add_middleware(

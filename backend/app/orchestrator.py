@@ -68,12 +68,8 @@ async def investigate_events(question: str, limit: int = 8):
         "stages": stages,
     }
 
-    # Streaming responses can outlive FastAPI's handler context. Start an
-    # explicit transaction here so investigation spans always have a trace
-    # root, even when the request integration has already ended its scope.
     with sentry_sdk.start_span(
         name="Serendipity investigation",
-        parent_span=None,
         attributes={"sentry.op": "serendipity.investigation"},
     ) as investigation_span:
         investigation_span.set_attribute("investigation.status", "running")
