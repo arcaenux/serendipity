@@ -10,11 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://frontend-beta-seven-d8mahnzmd2.vercel.app"><strong>Launch Live App</strong></a>
+  <a href="https://frontend-beta-seven-d8mahnzmd2.vercel.app"><strong>Live App</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://serendipity-6bma.vercel.app/health">Backend Health</a>
+  <a href="https://serendipity-6bma.vercel.app/health"><strong>Backend Health</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://serendipity-6bma.vercel.app/api/status">API Status</a>
+  <a href="https://github.com/arcaenux/serendipity"><strong>GitHub</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://dev.to/challenges/sentry-2026-12-02">DEV.to Sentry Challenge</a>
 </p>
 
 <p align="center">
@@ -161,7 +163,7 @@ flowchart TB
 
 ## Sentry Observability
 
-Because SSE streaming responses can outlive a standard FastAPI request handler scope, [`backend/app/orchestrator.py`](backend/app/orchestrator.py) starts an explicit root span (`parent_span=None`) inside `investigate_events()` so every investigation produces a complete trace waterfall:
+Production Sentry tracing (`environment=production`) has been verified end-to-end on the deployed backend (`https://serendipity-6bma.vercel.app`). Because SSE streaming responses can outlive a standard FastAPI request handler scope, [`backend/app/orchestrator.py`](backend/app/orchestrator.py) starts an explicit root span (`parent_span=None`) inside `investigate_events()` so every investigation produces a complete trace waterfall:
 
 | Span Name | `sentry.op` | Key Telemetry Attributes |
 | :--- | :--- | :--- |
@@ -253,7 +255,7 @@ Covers `api.ts` (including `VITE_API_BASE_URL` and SSE frame parsing), `store.ts
 
 ---
 
-## Deployment
+## Deployment Architecture
 
 Serendipity is deployed as two separate Vercel projects from the same repository:
 
@@ -281,3 +283,9 @@ Serendipity is deployed as two separate Vercel projects from the same repository
 - Add route-level lazy loading in React to reduce initial JS bundle size.
 - Support configurable Sentry trace sample rates via environment variables.
 - Add end-to-end Playwright coverage for live SSE streaming and error recovery flows.
+
+---
+
+## Challenge
+
+Built for the **[DEV.to Sentry Challenge](https://dev.to/challenges/sentry-2026-12-02)**, demonstrating end-to-end observability across a decoupled React + FastAPI SSE architecture—linking HTTP request handling, OpenAlex literature retrieval, and multi-stage OpenRouter AI calls inside unified, verified production Sentry traces.
