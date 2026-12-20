@@ -1,2 +1,24 @@
+[project]
+name = "serendipity"
+version = "0.3.0"
+description = "Evidence-grounded interdisciplinary research intelligence workbench."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "httpx",
+    "pydantic",
+    "pydantic-settings",
+    "python-dotenv",
+    "openai",
+    "sentry-sdk[fastapi]",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+]
+
 [tool.vercel]
 entrypoint = "backend.app.main:app"
