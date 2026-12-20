@@ -1,0 +1,242 @@
+import json
+from pathlib import Path
+
+import sentry_sdk
+from sentry_sdk.integrations.fastapi import FastApiIntegration
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from backend.app.config import settings
+from backend.app.orchestrator import investigate, investigate_events
+from backend.app.research.openalex import check_openalex, search_research
+
+
+VERSION = "0.3.0"
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+FRONTEND_DIST = FRONTEND_DIR / "dist"
+
+if settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        traces_sample_rate=1.0,
+        environment=settings.app_env,
+        release=f"serendipity@{VERSION}",
+        integrations=[FastApiIntegration()],
+    )
+
+
+app = FastAPI(
+    title="Serendipity",
+    description="An engine for unexpected discovery.",
+    version=VERSION,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Accept"],
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+
+    path = request.url.path
+    if not (
+        path.startswith("/docs")
+        or path.startswith("/redoc")
+        or path.startswith("/openapi")
+    ):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self'; "
+            "script-src 'self'; "
+            "connect-src 'self'; "
+            "base-uri 'none'; "
+            "form-action 'self'"
+        )
+
+    return response
+
+
+class InvestigationRequest(BaseModel):
+    question: str = Field(min_length=5, max_length=500)
+    limit: int = Field(default=8, ge=3, le=12)
+
+
+@app.get("/api")
+async def api_root():
+    return {
+        "name": "Serendipity",
+        "status": "operational",
+        "version": VERSION,
+    }
+
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy"}
+
+
+@app.get("/api/status")
+async def status():
+    return {
+        "name": "Serendipity",
+        "version": VERSION,
+        "environment": settings.app_env,
+        "services": {
+            "openalex": {
+                "name": "OpenAlex",
+                "configured": True,
+                "requires_key": False,
+            },
+            "openrouter": {
+                "name": "OpenRouter",
+                "configured": settings.openrouter_configured,
+                "model": (
+                    settings.effective_openrouter_model
+                    if settings.openrouter_configured
+                    else None
+                ),
+            },
+            "sentry": {
+                "name": "Sentry",
+                "configured": bool(settings.sentry_dsn),
+            },
+        },
+        "limits": {
+            "question_min": 5,
+            "question_max": 500,
+            "limit_min": 3,
+            "limit_max": 12,
+        },
+    }
+
+
+@app.get("/api/sources/check")
+async def source_check():
+    try:
+        result = await check_openalex()
+        return {"service": "OpenAlex", **result}
+    except Exception as error:
+        sentry_sdk.capture_exception(error)
+        raise HTTPException(
+            status_code=503,
+            detail="OpenAlex could not be reached from the backend.",
+        )
+
+
+@app.get("/library/search")
+async def library_search(
+    q: str = Query(min_length=2, max_length=300),
+    limit: int = Query(default=8, ge=1, le=20),
+):
+    try:
+        results = await search_research(q, limit=limit)
+    except Exception as error:
+        sentry_sdk.capture_exception(error)
+        raise HTTPException(
+            status_code=502,
+            detail="The literature service could not complete this search.",
+        )
+
+    return {"query": q, "count": len(results), "results": results}
+
+
+@app.post("/investigate")
+async def start_investigation(request: InvestigationRequest):
+    try:
+        return await investigate(request.question, limit=request.limit)
+    except Exception as error:
+        sentry_sdk.capture_exception(error)
+        raise HTTPException(
+            status_code=502,
+            detail="The research service could not complete your request.",
+        )
+
+
+@app.post("/investigate/stream")
+async def stream_investigation(request: InvestigationRequest):
+    async def event_stream():
+        try:
+            async for event in investigate_events(
+                request.question, limit=request.limit
+            ):
+                payload = json.dumps(event, ensure_ascii=False)
+                yield f"event: {event['type']}\ndata: {payload}\n\n"
+        except Exception as error:
+            sentry_sdk.capture_exception(error)
+            payload = json.dumps(
+                {
+                    "type": "error",
+                    "message": (
+                        "The research service could not complete this "
+                        "investigation. Please try again."
+                    ),
+                },
+                ensure_ascii=False,
+            )
+            yield f"event: error\ndata: {payload}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def frontend(full_path: str):
+    """Serve the built React application, with SPA fallback for client routes.
+
+    API routes are registered before this catch-all, so only unknown /api/*
+    paths reach here; those are reported as JSON 404s instead of index.html.
+    """
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    dist_root = FRONTEND_DIST.resolve()
+    if not FRONTEND_DIST.is_dir():
+        raise HTTPException(
+            status_code=503,
+            detail="Frontend build not found. Run `npm run build` in the frontend directory.",
+        )
+
+    if full_path:
+        candidate = (dist_root / full_path).resolve()
+        try:
+            candidate.relative_to(dist_root)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not Found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+
+    index_file = FRONTEND_DIST / "index.html"
+    if not index_file.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="Frontend build is incomplete: dist/index.html is missing.",
+        )
+    if "." in Path(full_path).name:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return FileResponse(index_file)
